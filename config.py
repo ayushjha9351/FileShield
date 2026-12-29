@@ -15,6 +15,7 @@ except ImportError:
 
 
 BASE_DIR = Path(__file__).resolve().parent
+IS_VERCEL = os.getenv("VERCEL", "").strip() == "1" or bool(os.getenv("VERCEL_ENV"))
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -59,23 +60,26 @@ class Config:
 
     APP_NAME = "FileShield"
     APP_VERSION = "1.0.0"
+    IS_VERCEL = IS_VERCEL
 
-    # Security: SECRET_KEY should be set via environment variable in .env.
+    # Security: SECRET_KEY should be set via environment variable in .env / Vercel env.
     # Falls back to a cryptographically strong ephemeral key per process.
     SECRET_KEY = os.getenv("FILESHIELD_SECRET_KEY") or secrets.token_hex(32)
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
-    SESSION_COOKIE_SECURE = False  # localhost HTTP only
+    SESSION_COOKIE_SECURE = IS_VERCEL  # HTTPS on Vercel, HTTP on localhost
 
     # Localhost-only binding (never bind 0.0.0.0)
     HOST = os.getenv("FILESHIELD_HOST", "127.0.0.1").strip() or "127.0.0.1"
     PORT = _env_int("FILESHIELD_PORT", 5000, minimum=1024, maximum=65535)
     DEBUG = _env_bool("FILESHIELD_DEBUG", False)
 
-    # Directories outside static/public web root
-    UPLOAD_FOLDER = BASE_DIR / "uploads"
-    REPORTS_FOLDER = BASE_DIR / "reports"
-    DATABASE_DIR = BASE_DIR / "database"
+    # Directories outside static/public web root.
+    # On Vercel serverless Linux, only /tmp is writable (ephemeral across cold starts).
+    _RUNTIME_ROOT = Path("/tmp/fileshield") if IS_VERCEL else BASE_DIR
+    UPLOAD_FOLDER = _RUNTIME_ROOT / "uploads"
+    REPORTS_FOLDER = _RUNTIME_ROOT / "reports"
+    DATABASE_DIR = _RUNTIME_ROOT / "database"
     DATABASE_PATH = DATABASE_DIR / "fileshield.db"
     LOG_FILE = DATABASE_DIR / "fileshield.log"
     YARA_RULES_DIR = _resolve_dir(
@@ -83,8 +87,8 @@ class Config:
         BASE_DIR / "scanner" / "rules",
     )
 
-    # Upload validation & policy
-    MAX_UPLOAD_SIZE_MB = _env_int("MAX_UPLOAD_SIZE_MB", 25, minimum=1, maximum=500)
+    # Upload validation & policy (Vercel serverless request bodies cap at 4.5 MB)
+    MAX_UPLOAD_SIZE_MB = _env_int("MAX_UPLOAD_SIZE_MB", 4 if IS_VERCEL else 25, minimum=1, maximum=500)
     MAX_CONTENT_LENGTH = MAX_UPLOAD_SIZE_MB * 1024 * 1024
     ALLOWED_EXTENSIONS = _env_extensions(
         "ALLOWED_EXTENSIONS",

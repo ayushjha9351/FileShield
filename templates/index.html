@@ -3,6 +3,13 @@
 {% block header_title %}Threat Analysis Dashboard{% endblock %}
 
 {% block content %}
+{% if is_vercel %}
+<div class="alert alert-info">
+  <strong>Cloud Demo Mode (Vercel Serverless):</strong> File validation, SHA-256 hashing, entropy analysis,
+  YARA heuristics, Safe Demo Mode, and PDF downloads run live. History resets on cold starts (ephemeral <code>/tmp</code>),
+  max upload size is {{ max_upload_size_mb }} MB, and ClamAV CLI is unavailable in serverless Linux.
+</div>
+{% endif %}
 <section class="page-intro">
   <div>
     <h1>Static File Inspection &amp; Malware Triage</h1>

@@ -73,9 +73,19 @@
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/>
           </svg>
-          <span>Localhost Only ({{ host_binding }})</span>
+          {% if is_vercel %}
+            <span>Cloud Demo (Ephemeral)</span>
+          {% else %}
+            <span>Localhost Only ({{ host_binding }})</span>
+          {% endif %}
         </div>
-        <p class="sidebar-note">Files are never executed, extracted, or auto-uploaded externally.</p>
+        <p class="sidebar-note">
+          {% if is_vercel %}
+            Serverless preview: /tmp storage resets on cold starts; ClamAV CLI is unavailable here.
+          {% else %}
+            Files are never executed, extracted, or auto-uploaded externally.
+          {% endif %}
+        </p>
       </div>
     </aside>
 

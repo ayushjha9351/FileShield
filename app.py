@@ -55,19 +55,25 @@ def _configure_logging(app: Flask, cfg: type) -> None:
     )
 
     if not any(isinstance(h, RotatingFileHandler) for h in app.logger.handlers):
-        file_handler = RotatingFileHandler(
-            cfg.LOG_FILE,
-            maxBytes=2 * 1024 * 1024,
-            backupCount=3,
-            encoding="utf-8",
-        )
-        file_handler.setFormatter(formatter)
-        file_handler.setLevel(log_level)
-        app.logger.addHandler(file_handler)
+        try:
+            file_handler = RotatingFileHandler(
+                cfg.LOG_FILE,
+                maxBytes=2 * 1024 * 1024,
+                backupCount=3,
+                encoding="utf-8",
+            )
+            file_handler.setFormatter(formatter)
+            file_handler.setLevel(log_level)
+            app.logger.addHandler(file_handler)
+        except OSError:
+            stream_handler = logging.StreamHandler()
+            stream_handler.setFormatter(formatter)
+            stream_handler.setLevel(log_level)
+            app.logger.addHandler(stream_handler)
 
     root_logger = logging.getLogger("scanner")
     root_logger.setLevel(log_level)
-    if not any(isinstance(h, RotatingFileHandler) for h in root_logger.handlers):
+    if app.logger.handlers and not root_logger.handlers:
         root_logger.addHandler(app.logger.handlers[0])
 
     app.logger.setLevel(log_level)
@@ -162,6 +168,7 @@ def create_app(config_class: type = Config) -> Flask:
                 "vt": bool(config_class.VIRUSTOTAL_API_KEY),
             },
             "host_binding": config_class.HOST,
+            "is_vercel": bool(getattr(config_class, "IS_VERCEL", False)),
         }
 
     @app.after_request

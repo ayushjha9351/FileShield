@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% block title %}Report: {{ scan.sanitized_filename }} — {{ app_name }}{% endblock %}
+{% block header_title %}Detailed Scan Report{% endblock %}
+
+{% block content %}
+{% set details = scan.details or {} %}
+{% set validation = details.get('validation', {}) %}
+{% set meta = details.get('metadata', {}) %}
+{% set engines = details.get('engines', {}) %}
+{% set clamav = engines.get('clamav', {}) %}
+{% set yara = engines.get('yara', {}) %}
+{% set vt = engines.get('virustotal', {}) %}
+{% set classification = details.get('classification', {}) %}
+{% set arch = validation.get('archive_info', {}) %}
+{% set vclass = scan.verdict | lower | replace(' ', '-') %}
+
+<div class="breadcrumb">
+  <a href="{{ url_for('history') }}">&larr; Back to Scan History</a>
+  <div class="report-top-actions">
+    <a href="{{ url_for('download_pdf', scan_id=scan.id) }}" class="btn btn-primary btn-sm {% if not pdf_available %}disabled{% endif %}">
+      Download PDF Report
+    </a>
+    <form method="post" action="{{ url_for('delete_scan_route', scan_id=scan.id) }}" class="inline-form" data-confirm="Permanently delete this scan report?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="history">
+      <button type="submit" class="btn btn-danger btn-sm">Delete Record</button>
+    </form>
+  </div>
+</div>
+
+<!-- Verdict Banner -->
+<section class="report-hero hero-{{ vclass }}">
+  <div class="report-hero-main">
+    <div class="hero-badges">
+      <span class="verdict-badge verdict-lg verdict-{{ vclass }}">{{ scan.verdict }}</span>
+      {% if scan.is_demo %}<span class="mini-tag">HARMLESS DEMO SAMPLE</span>{% endif %}
+      <span class="policy-pill">{{ scan.risk_level }} Risk</span>
+    </div>
+    <h1 class="report-filename">{{ scan.sanitized_filename }}</h1>
+    <p class="report-summary-text">{{ scan.summary }}</p>
+    <div class="report-meta-line">
+      <span>Scan ID: <code>{{ scan.id }}</code></span>
+      <span>·</span>
+      <span>{{ scan.created_at | fmt_ts }}</span>
+      <span>·</span>
+      <span>Duration: {{ scan.scan_duration_ms }} ms</span>
+    </div>
+  </div>
+  <div class="risk-gauge" data-score="{{ scan.risk_score }}" data-level="{{ scan.risk_level | lower }}">
+    <svg viewBox="0 0 120 120" class="gauge-svg" aria-label="Risk score {{ scan.risk_score }} out of 100">
+      <circle cx="60" cy="60" r="50" class="gauge-track"/>
+      <circle cx="60" cy="60" r="50" class="gauge-progress gauge-{{ scan.risk_level | lower }}" data-score="{{ scan.risk_score }}"/>
+    </svg>
+    <div class="gauge-center">
+      <span class="gauge-num">{{ scan.risk_score }}</span>
+      <span class="gauge-label">Risk / 100</span>
+    </div>
+  </div>
+</section>
+
+<div class="alert alert-info">
+  <strong>Analysis Limitation:</strong> {{ classification.get('disclaimer', 'Risk scores are explainable estimates of static indicators and do not imply certainty. Zero signature hits never guarantee a file is completely safe.') }}
+</div>
+
+<!-- Metadata & Hashes -->
+<section class="report-grid">
+  <div class="card">
+    <h2>File Metadata &amp; Validation</h2>
+    <dl class="kv-list">
+      <div><dt>Sanitized Filename</dt><dd>{{ scan.sanitized_filename }}</dd></div>
+      <div><dt>Extension</dt><dd><span class="format-chip">.{{ scan.extension }}</span></dd></div>
+      <div><dt>File Size</dt><dd>{{ scan.file_size | filesize }} ({{ "{:,}".format(scan.file_size) }} bytes)</dd></div>
+      <div><dt>Magic Signature</dt><dd>{{ scan.magic_label }} (<code>{{ scan.magic_type }}</code>)</dd></div>
+      <div><dt>Reported MIME</dt><dd><code>{{ scan.claimed_mime }}</code></dd></div>
+      <div><dt>Guessed MIME</dt><dd><code>{{ scan.guessed_mime }}</code></dd></div>
+      <div>
+        <dt>Signature Match</dt>
+        <dd>
+          {% if validation.get('signature_mismatch') %}
+            <span class="verdict-badge verdict-xs verdict-suspicious">Mismatch (Spoofing Risk)</span>
+          {% else %}
+            <span class="verdict-badge verdict-xs verdict-clean">Consistent</span>
+          {% endif %}
+        </dd>
+      </div>
+      <div>
+        <dt>Shannon Entropy</dt>
+        <dd>
+          {{ "%.3f" | format(scan.entropy) }} bits/byte
+          <div class="muted small-text">{{ meta.get('entropy_note', '') }}</div>
+        </dd>
+      </div>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2>Cryptographic Hashes &amp; Storage Policy</h2>
+    <div class="hash-block">
+      <div class="hash-label">SHA-256 (Primary Identifier)</div>
+      <div class="hash-row">
+        <code class="hash-value" id="sha256Val">{{ scan.sha256 }}</code>
+        <button type="button" class="btn btn-ghost btn-xs copy-btn" data-copy-target="sha256Val">Copy</button>
+      </div>
+    </div>
+    <div class="hash-block">
+      <div class="hash-label">SHA-1 (Legacy Reference)</div>
+      <code class="hash-value muted">{{ scan.sha1 }}</code>
+    </div>
+    <div class="hash-block">
+      <div class="hash-label">MD5 (Legacy Reference)</div>
+      <code class="hash-value muted">{{ scan.md5 }}</code>
+    </div>
+    <div class="storage-note">
+      <strong>Handling:</strong> {{ details.get('storage_policy', 'Temporary uploaded file deleted after scanning.') }}
+      Never executed, opened, rendered, or extracted.
+    </div>
+    {% if validation.get('warnings') %}
+      <div class="validation-warnings">
+        <div class="hash-label">Validation Warnings</div>
+        <ul>
+          {% for w in validation.get('warnings', []) %}
+            <li>{{ w }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Explainable Risk Breakdown -->
+<section class="card">
+  <div class="card-header">
+    <h2>Explainable Risk Score Breakdown</h2>
+    <span class="badge badge-info">Total: {{ scan.risk_score }}/100</span>
+  </div>
+  {% set factors = classification.get('risk_factors', []) %}
+  {% if factors %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Source</th>
+            <th>Indicator</th>
+            <th>Severity</th>
+            <th>Points</th>
+            <th>Explanation</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rf in factors %}
+            <tr>
+              <td><strong>{{ rf.source }}</strong></td>
+              <td>{{ rf.label }}</td>
+              <td><span class="sev-chip sev-{{ rf.severity }}">{{ rf.severity | upper }}</span></td>
+              <td class="nowrap"><strong>+{{ rf.points }}</strong></td>
+              <td class="muted small-text">{{ rf.explanation }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No risk factors contributed points to this scan score.</p>
+  {% endif %}
+</section>
+
+<!-- Engine Details -->
+<section class="engines-grid">
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>ClamAV CLI Scanner</h3>
+      <span class="engine-pill ep-{{ clamav.get('status', 'unavailable') }}">{{ clamav.get('status', 'unavailable') | upper }}</span>
+    </div>
+    <p class="small-text">{{ clamav.get('message', 'No ClamAV details recorded.') }}</p>
+    {% if clamav.get('signatures') %}
+      <div class="matched-box">
+        <div class="hash-label">Matched Signature(s)</div>
+        {% for sig in clamav.get('signatures', []) %}
+          <code class="sig-pill">{{ sig }}</code>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>YARA Rule Engine</h3>
+      <span class="engine-pill ep-{{ yara.get('status', 'unavailable') }}">{{ yara.get('status', 'unavailable') | upper }}</span>
+    </div>
+    <p class="small-text">{{ yara.get('message', 'No YARA details recorded.') }}</p>
+    {% if yara.get('matches') %}
+      <div class="yara-matches">
+        {% for m in yara.get('matches', []) %}
+          <div class="yara-match-item">
+            <div class="yara-match-head">
+              <strong>{{ m.rule }}</strong>
+              <span class="sev-chip sev-{{ m.severity }}">{{ m.severity | upper }}</span>
+            </div>
+            <div class="muted small-text">{{ m.description }}</div>
+            <div class="small-text">
+              <span class="mini-tag">{{ 'HEURISTIC' if m.heuristic else 'EXACT RULE' }}</span>
+              {% if m.strings_matched %}
+                <span class="muted">Strings: {{ m.strings_matched | join(', ') }}</span>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    <p class="muted tiny-text">Heuristic YARA matches are indicators for review, not definitive proof of malware.</p>
+  </div>
+
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>VirusTotal (Hash Only)</h3>
+      <span class="engine-pill ep-{{ vt.get('status', 'skipped') }}">{{ vt.get('status', 'skipped') | upper }}</span>
+    </div>
+    <p class="small-text">{{ vt.get('message', 'VirusTotal lookup was skipped.') }}</p>
+    {% if vt.get('status') == 'found' %}
+      <dl class="kv-compact">
+        <div><dt>Malicious</dt><dd class="txt-danger">{{ vt.get('malicious', 0) }}</dd></div>
+        <div><dt>Suspicious</dt><dd class="txt-warn">{{ vt.get('suspicious', 0) }}</dd></div>
+        <div><dt>Undetected</dt><dd>{{ vt.get('undetected', 0) }}</dd></div>
+        <div><dt>Total Engines</dt><dd>{{ vt.get('total_engines', 0) }}</dd></div>
+      </dl>
+    {% endif %}
+    <p class="muted tiny-text">FileShield never uploads user files to VirusTotal. Only SHA-256 hashes are queried when opted in.</p>
+  </div>
+</section>
+
+<!-- Archive Inspection Card (if ZIP/DOCX) -->
+{% if arch.get('is_zip') %}
+  <section class="card">
+    <div class="card-header">
+      <h2>Safe Archive Inspection (Not Extracted)</h2>
+      <span class="badge {% if arch.get('suspicious_flags') %}badge-warn{% else %}badge-ok{% endif %}">
+        {{ 'Flags Raised' if arch.get('suspicious_flags') else 'Within Limits' }}
+      </span>
+    </div>
+    <dl class="kv-grid-4">
+      <div><dt>Entries</dt><dd>{{ arch.get('entry_count', 0) }}</dd></div>
+      <div><dt>Compressed Size</dt><dd>{{ arch.get('total_compressed_bytes', 0) | filesize }}</dd></div>
+      <div><dt>Uncompressed Size</dt><dd>{{ arch.get('total_uncompressed_bytes', 0) | filesize }}</dd></div>
+      <div><dt>Max Ratio</dt><dd>{{ arch.get('max_compression_ratio', 0) }}:1</dd></div>
+    </dl>
+    {% if arch.get('nested_archives') %}
+      <p class="small-text"><strong>Nested archives:</strong> {{ arch.get('nested_archives') | join(', ') }}</p>
+    {% endif %}
+    {% if arch.get('executable_entries') %}
+      <p class="small-text"><strong>Executable/script entries:</strong> {{ arch.get('executable_entries') | join(', ') }}</p>
+    {% endif %}
+    {% if arch.get('traversal_entries') %}
+      <p class="small-text txt-danger"><strong>Path traversal entries (Zip Slip risk):</strong> {{ arch.get('traversal_entries') | join(', ') }}</p>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}

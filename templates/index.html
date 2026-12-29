@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — {{ app_name }}{% endblock %}
+{% block header_title %}Threat Analysis Dashboard{% endblock %}
+
+{% block content %}
+<section class="page-intro">
+  <div>
+    <h1>Static File Inspection &amp; Malware Triage</h1>
+    <p class="muted">
+      Upload files for isolated local scanning with extension/MIME/signature checks, SHA-256 hashing,
+      ClamAV, and YARA heuristic rules. Uploaded files are never executed or extracted.
+    </p>
+  </div>
+  <div class="intro-badges">
+    {% if not engines.clamav.available %}
+      <span class="status-chip chip-warn">ClamAV not installed</span>
+    {% else %}
+      <span class="status-chip chip-ok">ClamAV Ready</span>
+    {% endif %}
+    {% if engines.yara.status == 'ready' %}
+      <span class="status-chip chip-ok">YARA ({{ engines.yara.rule_count }} rules)</span>
+    {% else %}
+      <span class="status-chip chip-warn">YARA Unavailable</span>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Statistics Cards -->
+<section class="stats-grid" aria-label="Scan statistics">
+  <div class="stat-card stat-total">
+    <div class="stat-label">Total Scans</div>
+    <div class="stat-value" id="statTotal">{{ stats.total_scans }}</div>
+    <div class="stat-meta">Avg time: {{ stats.avg_duration_ms }} ms</div>
+  </div>
+  <div class="stat-card stat-clean">
+    <div class="stat-label">Clean (No Hits)</div>
+    <div class="stat-value" id="statClean">{{ stats.clean_count }}</div>
+    <div class="stat-meta">No known signatures found</div>
+  </div>
+  <div class="stat-card stat-suspicious">
+    <div class="stat-label">Suspicious</div>
+    <div class="stat-value" id="statSuspicious">{{ stats.suspicious_count }}</div>
+    <div class="stat-meta">Heuristic / validation flags</div>
+  </div>
+  <div class="stat-card stat-malicious">
+    <div class="stat-label">Malicious</div>
+    <div class="stat-value" id="statMalicious">{{ stats.malicious_count }}</div>
+    <div class="stat-meta">Avg risk score: {{ stats.avg_risk_score }}/100</div>
+  </div>
+</section>
+
+<!-- Upload + Demo Grid -->
+<section class="dashboard-grid">
+  <div class="card upload-card">
+    <div class="card-header">
+      <h2>Upload File for Local Scan</h2>
+      <span class="badge badge-info">Auto-deleted after scan</span>
+    </div>
+
+    <form id="uploadForm"
+          action="{{ url_for('api_scan') }}"
+          method="post"
+          enctype="multipart/form-data"
+          data-max-bytes="{{ max_upload_size_mb * 1024 * 1024 }}"
+          data-allowed="{{ allowed_extensions | join(',') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop file here or click to browse">
+        <div class="dropzone-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+        </div>
+        <div class="dropzone-title">Drag &amp; drop a file here</div>
+        <div class="dropzone-sub">or <span class="link-accent">browse from your computer</span></div>
+        <div class="format-chips">
+          {% for ext in allowed_extensions %}
+            <span class="format-chip">.{{ ext }}</span>
+          {% endfor %}
+        </div>
+        <div class="selected-file hidden" id="selectedFileInfo">
+          <strong id="selectedFileName"></strong>
+          <span id="selectedFileSize" class="muted"></span>
+        </div>
+        <input type="file" id="fileInput" name="file" class="file-input-hidden"
+               accept="{% for ext in allowed_extensions %}.{{ ext }}{% if not loop.last %},{% endif %}{% endfor %}">
+      </div>
+
+      <!-- Optional VirusTotal Hash Lookup Disclosure -->
+      <div class="vt-opt-box">
+        <label class="checkbox-label">
+          <input type="checkbox" id="vtToggle" name="enable_virustotal" {% if not vt_configured %}disabled{% endif %}>
+          <span>
+            Optional VirusTotal <strong>SHA-256 hash lookup only</strong>
+            {% if not vt_configured %}
+              <span class="muted">(Not configured — set VIRUSTOTAL_API_KEY in .env)</span>
+            {% endif %}
+          </span>
+        </label>
+        <p class="vt-disclosure">
+          Privacy notice: FileShield <strong>never uploads files</strong> to VirusTotal. When checked, only the file's
+          SHA-256 hash is sent to VirusTotal's API, which discloses to a third party that this hash was queried.
+        </p>
+      </div>
+
+      <div class="upload-actions">
+        <button type="submit" class="btn btn-primary" id="scanSubmitBtn" disabled>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z"/>
+          </svg>
+          <span>Scan File Locally</span>
+        </button>
+        <button type="button" class="btn btn-ghost hidden" id="clearFileBtn">Clear</button>
+      </div>
+    </form>
+
+    <!-- Live Scan Progress -->
+    <div class="progress-panel hidden" id="scanProgress">
+      <div class="progress-header">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="progressLabel">Initializing isolated static scan...</span>
+      </div>
+      <div class="progress-bar-track">
+        <div class="progress-bar-fill" id="progressBarFill"></div>
+      </div>
+      <div class="progress-steps">
+        <span class="pstep" data-step="1">1. Upload &amp; Isolate</span>
+        <span class="pstep" data-step="2">2. Validate &amp; Magic Bytes</span>
+        <span class="pstep" data-step="3">3. SHA-256 &amp; Entropy</span>
+        <span class="pstep" data-step="4">4. ClamAV &amp; YARA</span>
+      </div>
+    </div>
+
+    <!-- Error / Result Banner -->
+    <div class="alert alert-error hidden" id="scanErrorBanner" role="alert"></div>
+    <div class="result-banner hidden" id="scanResultBanner" role="status">
+      <div class="result-banner-top">
+        <span class="verdict-badge" id="resVerdict">CLEAN</span>
+        <div class="result-meta">
+          <div class="result-filename" id="resFilename"></div>
+          <div class="result-sub" id="resEngineRule"></div>
+        </div>
+        <div class="result-score">
+          <span class="score-num" id="resScore">0</span>
+          <span class="score-max">/100</span>
+        </div>
+      </div>
+      <p class="result-summary" id="resSummary"></p>
+      <div class="result-actions">
+        <a href="#" class="btn btn-primary btn-sm" id="resReportLink">View Full Report</a>
+        <a href="#" class="btn btn-ghost btn-sm" id="resPdfLink">Download PDF</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Harmless Demo Mode Panel -->
+  <div class="card demo-card">
+    <div class="card-header">
+      <h2>Safe Demo Mode</h2>
+      <span class="badge badge-ok">Zero Malware</span>
+    </div>
+    <p class="muted small-text">
+      Test FileShield's real validation, hashing, archive guard, and YARA engines using inert
+      samples generated in memory. No real malware is downloaded or stored.
+    </p>
+    <div class="demo-list">
+      {% for sample in demo_samples %}
+        <div class="demo-item">
+          <div class="demo-item-head">
+            <span class="demo-title">{{ sample.title }}</span>
+            <span class="verdict-badge verdict-xs verdict-{{ sample.expected_outcome | lower | replace(' ', '-') }}">
+              Expect: {{ sample.expected_outcome }}
+            </span>
+          </div>
+          <div class="demo-desc">{{ sample.description }}</div>
+          <button type="button"
+                  class="btn btn-ghost btn-sm demo-run-btn"
+                  data-demo-url="{{ url_for('api_demo_scan', sample_id=sample.id) }}"
+                  data-sample-name="{{ sample.filename }}">
+            Run Scan ({{ sample.filename }})
+          </button>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- Recent Scans Table -->
+<section class="card table-card">
+  <div class="card-header">
+    <h2>Recent Scans</h2>
+    <a href="{{ url_for('history') }}" class="btn btn-ghost btn-sm">View Full History</a>
+  </div>
+  {% if recent_scans %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Verdict</th>
+            <th>Filename</th>
+            <th>Type / Size</th>
+            <th>Engine &amp; Match</th>
+            <th>Risk Score</th>
+            <th>Scanned</th>
+            <th class="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for scan in recent_scans %}
+            <tr>
+              <td>
+                <span class="verdict-badge verdict-{{ scan.verdict | lower | replace(' ', '-') }}">
+                  {{ scan.verdict }}
+                </span>
+              </td>
+              <td>
+                <a href="{{ url_for('scan_report', scan_id=scan.id) }}" class="table-link">
+                  {{ scan.sanitized_filename }}
+                </a>
+                {% if scan.is_demo %}<span class="mini-tag">DEMO</span>{% endif %}
+                <div class="mono-sub">{{ scan.sha256[:16] }}…</div>
+              </td>
+              <td>
+                <span class="format-chip">.{{ scan.extension }}</span>
+                <div class="muted small-text">{{ scan.file_size | filesize }}</div>
+              </td>
+              <td>
+                <div>{{ scan.primary_engine }}</div>
+                <div class="muted small-text truncate-cell">{{ scan.matched_rules_summary }}</div>
+              </td>
+              <td>
+                <div class="risk-inline">
+                  <div class="risk-bar-mini">
+                    <div class="risk-fill-mini risk-{{ scan.risk_level | lower }}" data-width="{{ scan.risk_score }}"></div>
+                  </div>
+                  <span class="risk-num">{{ scan.risk_score }}</span>
+                </div>
+              </td>
+              <td class="muted small-text nowrap">{{ scan.created_at | fmt_ts }}</td>
+              <td class="col-actions">
+                <a href="{{ url_for('scan_report', scan_id=scan.id) }}" class="btn btn-ghost btn-xs">Report</a>
+                <a href="{{ url_for('download_pdf', scan_id=scan.id) }}" class="btn btn-ghost btn-xs">PDF</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p>No files have been scanned yet. Upload a file above or run a harmless sample from Demo Mode.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

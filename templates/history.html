@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Scan History — {{ app_name }}{% endblock %}
+{% block header_title %}Scan History &amp; Archive{% endblock %}
+
+{% block content %}
+<section class="page-intro">
+  <div>
+    <h1>Scan History</h1>
+    <p class="muted">Review past scan metadata, SHA-256 hashes, matched rules, and download PDF reports.</p>
+  </div>
+  <a href="{{ url_for('index') }}" class="btn btn-primary btn-sm">+ Scan Another File</a>
+</section>
+
+<section class="card">
+  <form method="get" action="{{ url_for('history') }}" class="filter-bar">
+    <input type="text"
+           name="q"
+           value="{{ search_query }}"
+           placeholder="Search by filename, SHA-256 hash, engine, or rule..."
+           class="input-control">
+    <select name="verdict" class="input-control select-control" aria-label="Filter by verdict">
+      <option value="">All Verdicts</option>
+      {% for v in ['CLEAN', 'SUSPICIOUS', 'MALICIOUS', 'SCAN ERROR'] %}
+        <option value="{{ v }}" {% if verdict_filter == v %}selected{% endif %}>{{ v }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    {% if search_query or verdict_filter %}
+      <a href="{{ url_for('history') }}" class="btn btn-ghost btn-sm">Reset</a>
+    {% endif %}
+  </form>
+
+  <div class="history-summary muted small-text">
+    Showing {{ scans | length }} of {{ total }} record(s)
+    {% if verdict_filter %} · Verdict: <strong>{{ verdict_filter }}</strong>{% endif %}
+  </div>
+
+  {% if scans %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Verdict</th>
+            <th>Filename &amp; SHA-256</th>
+            <th>Type / Size</th>
+            <th>Engine</th>
+            <th>Matched Rule / Signature</th>
+            <th>Risk</th>
+            <th>Timestamp</th>
+            <th class="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for scan in scans %}
+            <tr>
+              <td>
+                <span class="verdict-badge verdict-{{ scan.verdict | lower | replace(' ', '-') }}">
+                  {{ scan.verdict }}
+                </span>
+              </td>
+              <td>
+                <a href="{{ url_for('scan_report', scan_id=scan.id) }}" class="table-link">{{ scan.sanitized_filename }}</a>
+                {% if scan.is_demo %}<span class="mini-tag">DEMO</span>{% endif %}
+                <div class="mono-sub">{{ scan.sha256[:24] }}…</div>
+              </td>
+              <td>
+                <span class="format-chip">.{{ scan.extension }}</span>
+                <div class="muted small-text">{{ scan.file_size | filesize }}</div>
+              </td>
+              <td>{{ scan.primary_engine }}</td>
+              <td class="muted small-text truncate-cell">{{ scan.matched_rules_summary }}</td>
+              <td>
+                <div class="risk-inline">
+                  <div class="risk-bar-mini">
+                    <div class="risk-fill-mini risk-{{ scan.risk_level | lower }}" data-width="{{ scan.risk_score }}"></div>
+                  </div>
+                  <span class="risk-num">{{ scan.risk_score }}</span>
+                </div>
+              </td>
+              <td class="muted small-text nowrap">{{ scan.created_at | fmt_ts }}</td>
+              <td class="col-actions">
+                <a href="{{ url_for('scan_report', scan_id=scan.id) }}" class="btn btn-ghost btn-xs">View</a>
+                <a href="{{ url_for('download_pdf', scan_id=scan.id) }}" class="btn btn-ghost btn-xs">PDF</a>
+                <form method="post" action="{{ url_for('delete_scan_route', scan_id=scan.id) }}" class="inline-form" data-confirm="Delete scan record for '{{ scan.sanitized_filename }}'?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="history">
+                  <button type="submit" class="btn btn-danger btn-xs">Del</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if total_pages > 1 %}
+      <div class="pagination">
+        {% if page > 1 %}
+          <a href="{{ url_for('history', page=page-1, q=search_query, verdict=verdict_filter) }}" class="btn btn-ghost btn-sm">Previous</a>
+        {% endif %}
+        <span class="muted small-text">Page {{ page }} of {{ total_pages }}</span>
+        {% if page < total_pages %}
+          <a href="{{ url_for('history', page=page+1, q=search_query, verdict=verdict_filter) }}" class="btn btn-ghost btn-sm">Next</a>
+        {% endif %}
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="empty-state">
+      <p>No scan records match your current filter.</p>
+      <a href="{{ url_for('index') }}" class="btn btn-primary btn-sm">Run a Scan</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

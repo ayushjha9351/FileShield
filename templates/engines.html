@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Engines &amp; Rules — {{ app_name }}{% endblock %}
+{% block header_title %}Detection Engines &amp; Security Policy{% endblock %}
+
+{% block content %}
+<section class="page-intro">
+  <div>
+    <h1>Engine Diagnostics &amp; YARA Rules</h1>
+    <p class="muted">Inspect real local scanner availability, active upload limits, privacy guarantees, and educational YARA rules.</p>
+  </div>
+</section>
+
+<section class="engines-grid">
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>ClamAV Local CLI</h3>
+      <span class="engine-pill ep-{{ engines.clamav.status }}">{{ engines.clamav.status | upper }}</span>
+    </div>
+    <p class="small-text">{{ engines.clamav.message }}</p>
+    {% if engines.clamav.executable_path %}
+      <div class="mono-sub">Path: {{ engines.clamav.executable_path }}</div>
+      <div class="mono-sub">Version: {{ engines.clamav.version }}</div>
+    {% endif %}
+  </div>
+
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>YARA Heuristic Engine</h3>
+      <span class="engine-pill ep-{{ engines.yara.status }}">{{ engines.yara.status | upper }}</span>
+    </div>
+    <p class="small-text">{{ engines.yara.message }}</p>
+    {% if engines.yara.version %}
+      <div class="mono-sub">yara-python v{{ engines.yara.version }}</div>
+    {% endif %}
+  </div>
+
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>VirusTotal (Hash Only)</h3>
+      <span class="engine-pill ep-{{ engines.virustotal.status }}">{{ engines.virustotal.status | upper }}</span>
+    </div>
+    <p class="small-text">{{ engines.virustotal.message }}</p>
+    <p class="muted tiny-text">API keys stay strictly in server environment variables and are never sent to the browser.</p>
+  </div>
+
+  <div class="card engine-detail-card">
+    <div class="card-header">
+      <h3>PDF Report Generator</h3>
+      <span class="engine-pill ep-{{ engines.pdf.status }}">{{ engines.pdf.status | upper }}</span>
+    </div>
+    <p class="small-text">{{ engines.pdf.message }}</p>
+  </div>
+</section>
+
+<section class="report-grid">
+  <div class="card">
+    <h2>Active Security Policy</h2>
+    <dl class="kv-list">
+      <div><dt>Network Binding</dt><dd><code>{{ config_summary.host }}:{{ config_summary.port }}</code> (localhost only)</dd></div>
+      <div><dt>Max Upload Size</dt><dd>{{ config_summary.max_upload_size_mb }} MB</dd></div>
+      <div><dt>Allowed Extensions</dt><dd>{{ config_summary.allowed_extensions | join(', ') }}</dd></div>
+      <div><dt>Max ZIP Entries</dt><dd>{{ config_summary.max_zip_entries }}</dd></div>
+      <div><dt>Max Uncompressed ZIP</dt><dd>{{ config_summary.max_zip_uncompressed_mb }} MB</dd></div>
+      <div><dt>Max Compression Ratio</dt><dd>{{ config_summary.max_zip_compression_ratio }}:1</dd></div>
+      <div><dt>Subprocess Timeout</dt><dd>ClamAV: {{ config_summary.clamav_timeout }}s · YARA: {{ config_summary.yara_timeout }}s</dd></div>
+      <div><dt>Upload Cleanup</dt><dd>{{ 'Enabled (deleted immediately after scan)' if config_summary.delete_after_scan else 'Disabled' }}</dd></div>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2>Privacy &amp; Safety Architecture</h2>
+    <ul class="policy-list">
+      <li>Uploaded files are saved with random <code>.scanbin</code> names outside <code>static/</code> and deleted after scanning.</li>
+      <li>Files are never executed, imported, rendered in the browser, or extracted automatically.</li>
+      <li>ZIP archives are inspected read-only via central directory metadata to block ZIP bombs and Zip Slip traversal.</li>
+      <li>All subprocess calls use strict argument lists (<code>shell=False</code>) with timeouts.</li>
+      <li>VirusTotal integration performs SHA-256 hash lookups only and requires explicit per-scan opt-in.</li>
+      <li>CSP, CSRF tokens, <code>nosniff</code>, <code>X-Frame-Options: DENY</code>, and parameterized SQLite queries are enforced.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>Loaded YARA Rule Files (Read-Only View)</h2>
+    <span class="badge badge-warn">Heuristics ≠ definitive proof</span>
+  </div>
+  {% if rule_files %}
+    <div class="rules-accordion">
+      {% for rf in rule_files %}
+        <details class="rule-detail" {% if loop.first %}open{% endif %}>
+          <summary>{{ rf.name }}</summary>
+          <pre class="code-block"><code>{{ rf.content }}</code></pre>
+        </details>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="muted">No `.yar` rule files found in <code>scanner/rules/</code>.</p>
+  {% endif %}
+</section>
+{% endblock %}

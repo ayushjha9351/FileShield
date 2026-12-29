@@ -1,0 +1,16 @@
+# FileShield generated/local files
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+uploads/*
+!uploads/.gitkeep
+reports/*
+!reports/.gitkeep
+database/*.db
+database/*.db-journal
+database/*.db-wal
+database/*.db-shm
+database/*.log
